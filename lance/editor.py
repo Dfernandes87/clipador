@@ -135,25 +135,20 @@ class ContentEditor:
         return s
 
     def _rules(self, win, limit, threshold=3.2):
-        dur = float(self.s.settings.get("duracao_corte", 45))
-        # pergunta de repórter, saudação e patrocínio perdem pontos, como no vídeo gravado
-        scored = [(self._score(t, a) - 1.2 * sum(w for rx, w in FRACO if rx.search(t)), a, b, t)
-                  for a, b, t in win if b <= limit]
-        if not scored:
+        """Ao vivo sem IA: mesmo critério do vídeo gravado, só sobre os últimos minutos."""
+        lines = [l for l in win if l[1] <= limit]
+        achado = melhores(self.s, lines, 1, evitar=self.done, ed=self)
+        if not achado:
             return []
-        best = max(scored, key=lambda x: x[0])
-        if best[0] < threshold:
+        c = achado[0]
+        # pergunta de repórter, saudação e patrocínio não contam como ponto alto
+        pico, t = max((self._score(t, a) - 1.2 * sum(w for rx, w in FRACO if rx.search(t)), t)
+                      for a, b, t in lines if a >= c["inicio"] - 0.5 and b <= c["fim"] + 0.5)
+        if pico < threshold:
             return []
-        _, a, b, t = best
-        # começa 1–2 frases antes do pico (contexto) e termina no fim de uma frase
-        starts = [l[0] for l in win if a - 15 <= l[0] <= a]
-        start = min(starts) if starts else a
-        ends = [l[1] for l in win if start + 20 <= l[1] <= min(limit, start + dur + 15)]
-        end = min(ends, key=lambda e: abs(e - (start + dur))) if ends else min(limit, start + dur)
-        nota = int(max(60, min(95, 55 + best[0] * 6)))
         titulo = t.strip()[:60].rstrip(" ,.;") + ("…" if len(t) > 60 else "")
-        return [{"inicio": start, "fim": end + 0.4, "titulo": titulo, "gancho": None,
-                 "legenda_post": titulo, "hashtags": [], "nota": nota}]
+        return [{**c, "titulo": titulo, "gancho": None, "legenda_post": titulo, "hashtags": [],
+                 "nota": int(max(60, min(95, 55 + pico * 6)))}]
 
 
 # fala de repórter, saudação e patrocínio não rendem corte
@@ -166,10 +161,10 @@ FRACO = [(re.compile(p, re.I), w) for p, w in {
 }.items()]
 
 
-def melhores(session, lines, n=8, evitar=(), alvo=None):
+def melhores(session, lines, n=8, evitar=(), alvo=None, ed=None):
     """Vídeo gravado: lê a transcrição inteira e devolve os n melhores trechos, sem sobreposição."""
     from .fala import termina_frase
-    ed = getattr(session, "editor", None) or ContentEditor(
+    ed = ed or getattr(session, "editor", None) or ContentEditor(
         session, MODES_KW(session.mode), session.settings.get("anthropic_api_key", ""))
     alvo = float(alvo or session.settings.get("duracao_corte", 45))
     lines = [l for l in lines if l[2].strip()]
